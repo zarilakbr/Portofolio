@@ -8,6 +8,8 @@ import { ContactSection } from "./components/ContactSection";
 import { PortfolioEditorModal } from "./components/PortfolioEditorModal";
 import { AdminLoginModal } from "./components/AdminLoginModal";
 import { Footer } from "./components/Footer";
+import { db } from "./lib/firebase";
+import { collection, doc, getDocs, setDoc, deleteDoc, getDoc } from "firebase/firestore";
 
 import {
   initialProfileData,
@@ -18,15 +20,9 @@ import {
 import { ProfileData, Project, Language } from "./types";
 
 export default function App() {
-  const [profile, setProfile] = useState<ProfileData>(() => {
-    const saved = localStorage.getItem("portfolio_profile_v5");
-    return saved ? JSON.parse(saved) : initialProfileData;
-  });
-
-  const [projects, setProjects] = useState<Project[]>(() => {
-    const saved = localStorage.getItem("portfolio_projects_v5");
-    return saved ? JSON.parse(saved) : defaultProjects;
-  });
+  const [profile, setProfile] = useState<ProfileData>(initialProfileData);
+  const [projects, setProjects] = useState<Project[]>(defaultProjects);
+  const [isLoading, setIsLoading] = useState(true);
 
   const [lang, setLang] = useState<Language>("id");
   const [editorOpen, setEditorOpen] = useState(false);
@@ -36,43 +32,92 @@ export default function App() {
   });
   const [adminModalOpen, setAdminModalOpen] = useState(false);
 
-  // Save profile state to localStorage
+  // Fetch data from Firebase on mount
   useEffect(() => {
-    localStorage.setItem("portfolio_profile_v5", JSON.stringify(profile));
-  }, [profile]);
+    const loadData = async () => {
+      try {
+        // Load Profile
+        const profileDoc = await getDoc(doc(db, "portfolio", "profile"));
+        if (profileDoc.exists()) {
+          setProfile(profileDoc.data() as ProfileData);
+        } else {
+          await setDoc(doc(db, "portfolio", "profile"), initialProfileData);
+        }
 
-  // Save projects state to localStorage
-  useEffect(() => {
-    localStorage.setItem("portfolio_projects_v5", JSON.stringify(projects));
-  }, [projects]);
+        // Load Projects
+        const projectsSnap = await getDocs(collection(db, "projects"));
+        if (projectsSnap.empty) {
+          // Seed default projects if database is empty
+          for (const p of defaultProjects) {
+            await setDoc(doc(db, "projects", p.id), p);
+          }
+          setProjects(defaultProjects);
+        } else {
+          const loadedProjects = projectsSnap.docs.map((d) => d.data() as Project);
+          setProjects(loadedProjects);
+        }
+      } catch (error) {
+        console.error("Error loading from Firebase:", error);
+      } finally {
+        setIsLoading(false);
+      }
+    };
+    loadData();
+  }, []);
 
   const handleLanguageToggle = () => {
     setLang((prev) => (prev === "id" ? "en" : "id"));
   };
 
-  const handleAddProject = (newProj: Project) => {
-    setProjects((prev) => [newProj, ...prev]);
+  const handleAddProject = async (newProj: Project) => {
+    try {
+      await setDoc(doc(db, "projects", newProj.id), newProj);
+      setProjects((prev) => [newProj, ...prev]);
+    } catch (error) {
+      console.error("Failed to add project:", error);
+      alert("Gagal menyimpan proyek ke database.");
+    }
   };
 
-  const handleUpdateProject = (updatedProj: Project) => {
-    setProjects((prev) => prev.map((p) => (p.id === updatedProj.id ? updatedProj : p)));
+  const handleUpdateProject = async (updatedProj: Project) => {
+    try {
+      await setDoc(doc(db, "projects", updatedProj.id), updatedProj);
+      setProjects((prev) => prev.map((p) => (p.id === updatedProj.id ? updatedProj : p)));
+    } catch (error) {
+      console.error("Failed to update project:", error);
+      alert("Gagal mengupdate proyek di database.");
+    }
   };
 
-  const handleDeleteProject = (projId: string) => {
-    setProjects((prev) => prev.filter((p) => p.id !== projId));
+  const handleDeleteProject = async (projId: string) => {
+    try {
+      await deleteDoc(doc(db, "projects", projId));
+      setProjects((prev) => prev.filter((p) => p.id !== projId));
+    } catch (error) {
+      console.error("Failed to delete project:", error);
+      alert("Gagal menghapus proyek dari database.");
+    }
   };
 
-  const handleSaveProfile = (updated: ProfileData) => {
-    setProfile(updated);
-    setEditorOpen(false);
+  const handleSaveProfile = async (updated: ProfileData) => {
+    try {
+      await setDoc(doc(db, "portfolio", "profile"), updated);
+      setProfile(updated);
+      setEditorOpen(false);
+    } catch (error) {
+      console.error("Failed to save profile:", error);
+      alert("Gagal menyimpan profil ke database.");
+    }
   };
 
-  const handleResetProfile = () => {
-    setProfile(initialProfileData);
-    setProjects(defaultProjects);
-    localStorage.removeItem("portfolio_profile_v5");
-    localStorage.removeItem("portfolio_projects_v5");
-    setEditorOpen(false);
+  const handleResetProfile = async () => {
+    try {
+      await setDoc(doc(db, "portfolio", "profile"), initialProfileData);
+      setProfile(initialProfileData);
+      setEditorOpen(false);
+    } catch (error) {
+      console.error("Failed to reset profile:", error);
+    }
   };
 
   const handleAdminUnlock = () => {
@@ -85,6 +130,14 @@ export default function App() {
     localStorage.removeItem("portfolio_admin_unlocked");
     setEditorOpen(false);
   };
+
+  if (isLoading) {
+    return (
+      <div className="min-h-screen bg-slate-950 flex items-center justify-center">
+        <div className="w-10 h-10 border-4 border-cyan-500 border-t-transparent rounded-full animate-spin"></div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 font-sans selection:bg-cyan-500 selection:text-slate-950 antialiased">
